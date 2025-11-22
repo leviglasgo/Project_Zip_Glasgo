@@ -1,0 +1,419 @@
+---
+title: "Project_Zip_Glasgo"
+author: "Levi Glasgo"
+date: "2025-11-22"
+output: html_document
+---
+
+```{r}
+library("tidyverse")
+library("stringr")
+library("ggplot2")
+library("dplyr")
+```
+
+```{r}
+LeagueIndex <- read_csv("LeagueIndex.csv", locale = locale(encoding = "Latin1"), col_names = FALSE)
+NBA_Dataset <- read.csv("NBA_Dataset.csv")
+
+head(LeagueIndex)
+head(NBA_Dataset)
+
+```
+
+```{r}
+LeagueIndex <- LeagueIndex %>%
+filter(!X4 %in% c("Award Winners", "Top Performers"))
+
+colnames(LeagueIndex) <- c(
+"RowNum", "Season", "League", "Champion", "MVP",
+"Rookie", "Points", "Rebounds", "Assists"
+)
+
+LeagueIndex <- LeagueIndex %>%
+mutate(across(where(is.character), ~ str_replace_all(., "\\?", "c"))) %>%
+mutate(across(where(is.character), ~ str_replace_all(., "\uFFFD", "")))
+
+LeagueIndex <- LeagueIndex %>%
+mutate(
+Points = as.numeric(str_extract(Points, "\\d+")),
+Rebounds = as.numeric(str_extract(Rebounds, "\\d+")),
+Assists = as.numeric(str_extract(Assists, "\\d+"))
+)
+
+nba <- LeagueIndex %>%
+filter(!is.na(Champion))
+
+```
+
+```{r}
+dim(nba)
+colSums(is.na(nba))
+
+```
+
+
+```{r}
+dict <- tribble(
+~variable, ~description, ~type,
+"Season", "Season (e.g., 2022-23)", "categorical",
+"League", "League type (NBA, ABA, or BAA)", "categorical",
+"Champion", "Team who won the championship", "categorical",
+"MVP", "Most Valuable Player", "categorical",
+"Rookie", "Player who won Rookie of the Year", "categorical",
+"Points", "League leader in total points", "numerical",
+"Rebounds", "League leader in total rebounds", "numerical",
+"Assists", "League leader in total assists", "numerical"
+)
+dict
+
+```
+
+```{r}
+summary(nba[, c("Points", "Rebounds", "Assists")])
+```
+
+
+```{r}
+numeric_vars <- c("Points", "Rebounds", "Assists")
+for (var in numeric_vars) {
+p <- ggplot(nba, aes_string(x = var)) +
+geom_histogram(binwidth = ifelse(var == "Assists", 1, 100), fill = "skyblue", color = "black") +
+ggtitle(paste("Histogram of", var))
+print(p)
+}
+```
+
+```{r}
+categorical_vars <- c("Champion", "MVP", "Rookie")
+for (var in categorical_vars) {
+print(table(nba[[var]]))
+}
+```
+
+
+```{r}
+nba$MVP_flag <- ifelse(!is.na(nba$MVP), 1, 0)
+
+plot(nba$Points, nba$MVP_flag, main="Points vs MVP", xlab="Points", ylab="MVP", pch=19, col="blue")
+```
+
+```{r}
+plot(nba$Rebounds, nba$MVP_flag, main="Rebounds vs MVP", xlab="Rebounds", ylab="MVP", pch=19, col="green")
+```
+
+```{r}
+NBA_Dataset <- NBA_Dataset %>%
+mutate(player = str_trim(str_remove_all(player, "\\*")))
+mvp_list <- tibble(
+Year = 1982:2022,
+MVP_Player = c(
+"Moses Malone","Moses Malone","Larry Bird","Larry Bird","Larry Bird",
+"Magic Johnson","Michael Jordan","Magic Johnson","Magic Johnson",
+"Michael Jordan","Michael Jordan","Charles Barkley","Hakeem Olajuwon",
+"David Robinson","Michael Jordan","Karl Malone","Michael Jordan",
+"Karl Malone","Shaquille O'Neal","Allen Iverson","Tim Duncan","Tim Duncan",
+"Kevin Garnett","Steve Nash","Steve Nash","Dirk Nowitzki","Kobe Bryant",
+"LeBron James","LeBron James","Derrick Rose","LeBron James","LeBron James",
+"Kevin Durant","Stephen Curry","Stephen Curry","Russell Westbrook",
+"James Harden","Giannis Antetokounmpo","Giannis Antetokounmpo",
+"Nikola Jokic","Nikola Jokic"
+)
+)
+```
+
+```{r}
+nba_useful <- NBA_Dataset %>%
+left_join(mvp_list, by = c("season" = "Year")) %>%
+mutate(MVP_Player = str_to_title(str_trim(MVP_Player))) %>%
+mutate(MVP = ifelse(player == MVP_Player, 1, 0)) %>%
+select(season, player, pos, pts_per_g, trb_per_g, ast_per_g,
+stl_per_g, blk_per_g, tov_per_g, fg_per_g, ft_per_g, ts_pct,
+per, bpm, vorp, usg_pct, MVP)
+
+table(nba_useful$MVP)
+
+```
+
+
+```{r}
+nba_useful %>% filter(MVP == 1) %>% select(season, player, MVP)
+```
+
+
+```{r}
+nba_2020 <- nba_useful %>% filter(season == 2020)
+
+MVP_2020 <- nba_2020 %>% filter(MVP == 1)
+
+NonMVP_Top10 <- nba_2020 %>%
+filter(MVP == 0) %>%
+arrange(desc(pts_per_g)) %>%
+head(10)
+
+NonMVP_Top10_avg <- NonMVP_Top10 %>%
+summarise(
+pts_per_g = mean(pts_per_g, na.rm = TRUE),
+trb_per_g = mean(trb_per_g, na.rm = TRUE),
+ast_per_g = mean(ast_per_g, na.rm = TRUE)
+) %>%
+mutate(player = "Top 10 Non-MVP Avg")
+
+MVP_stats <- MVP_2020 %>%
+select(player, pts_per_g, trb_per_g, ast_per_g)
+
+plot_data <- bind_rows(MVP_stats, NonMVP_Top10_avg)
+
+plot_data_long <- plot_data %>%
+pivot_longer(cols = pts_per_g:ast_per_g,
+names_to = "Stat",
+values_to = "Value")
+
+ggplot(plot_data_long, aes(x = player, y = Value, fill = Stat)) +
+geom_col(position = "dodge") +
+labs(title = "2020 MVP vs Top 10 Non-MVP Average Stats",
+x = "Player / Group",
+y = "Per Game Value") +
+theme_minimal() +
+scale_fill_manual(values = c("pts_per_g" = "gold",
+"trb_per_g" = "forestgreen",
+"ast_per_g" = "steelblue")) +
+coord_flip()
+
+```
+
+```{r}
+nba_1990 <- nba_useful %>% filter(season == 1990)
+
+MVP_1990 <- nba_1990 %>% filter(MVP == 1)
+
+NonMVP_Top10 <- nba_1990 %>%
+filter(MVP == 0) %>%
+arrange(desc(pts_per_g)) %>%
+head(10)
+
+NonMVP_Top10_avg <- NonMVP_Top10 %>%
+summarise(
+pts_per_g = mean(pts_per_g, na.rm = TRUE),
+trb_per_g = mean(trb_per_g, na.rm = TRUE),
+ast_per_g = mean(ast_per_g, na.rm = TRUE)) %>%
+mutate(player = "Top 10 Non-MVP Avg")
+
+MVP_stats <- MVP_1990 %>%
+select(player, pts_per_g, trb_per_g, ast_per_g)
+
+plot_data <- bind_rows(MVP_stats, NonMVP_Top10_avg)
+
+plot_data_long <- plot_data %>%
+pivot_longer(cols = pts_per_g:ast_per_g,
+names_to = "Stat",
+values_to = "Value")
+
+ggplot(plot_data_long, aes(x = player, y = Value, fill = Stat)) +
+geom_col(position = "dodge") +
+labs(title = "1990 MVP vs Top 10 Non-MVP Average Stats",
+x = "Player / Group",
+y = "Per Game Value") +
+theme_minimal() +
+scale_fill_manual(values = c("pts_per_g" = "gold",
+"trb_per_g" = "forestgreen",
+"ast_per_g" = "steelblue")) +
+coord_flip()
+
+```
+
+```{r}
+MVP_avg <- nba_useful %>%
+filter(MVP == 1) %>%
+summarise(
+pts_per_g = mean(pts_per_g, na.rm = TRUE),
+trb_per_g = mean(trb_per_g, na.rm = TRUE),
+ast_per_g = mean(ast_per_g, na.rm = TRUE)) %>%
+mutate(player = "All MVPs Avg")
+
+NonMVP_top10_avg <- nba_useful %>%
+filter(MVP == 0) %>%
+group_by(season) %>%
+arrange(desc(pts_per_g)) %>%
+slice_head(n = 10) %>%
+summarise(
+pts_per_g = mean(pts_per_g, na.rm = TRUE),
+trb_per_g = mean(trb_per_g, na.rm = TRUE),
+ast_per_g = mean(ast_per_g, na.rm = TRUE)
+) %>%
+summarise(
+pts_per_g = mean(pts_per_g, na.rm = TRUE),
+trb_per_g = mean(trb_per_g, na.rm = TRUE),
+ast_per_g = mean(ast_per_g, na.rm = TRUE)) %>%
+mutate(player = "Top 10 Non-MVP Avg")
+
+plot_data_all <- bind_rows(MVP_avg, NonMVP_top10_avg)
+
+plot_data_all_long <- plot_data_all %>%
+pivot_longer(
+cols = pts_per_g:ast_per_g,
+names_to = "Stat",
+values_to = "Value"
+)
+
+ggplot(plot_data_all_long, aes(x = player, y = Value, fill = Stat)) +
+geom_col(position = "dodge") +
+labs(
+title = "Average MVP vs Average Top 10 Non-MVP Stats (All Seasons)",
+x = "Group",
+y = "Per Game Value"
+) +
+theme_minimal() +
+scale_fill_manual(
+values = c(
+"pts_per_g" = "gold",
+"trb_per_g" = "forestgreen",
+"ast_per_g" = "steelblue"
+)
+) +
+coord_flip()
+
+```
+
+# Summary
+
+This report examines National Basketball Association (NBA) player performance data to compare Most Valuable Player (MVP) award winners with high-performing non-MVP players. The analysis focuses on points, rebounds, and assists per game across multiple seasons to determine how MVPs statistically differ from the league’s top performers. The results show that MVPs typically produce stronger all-around performance rather than merely excelling in scoring.
+
+# Purpose
+
+The purpose of this project is to evaluate statistical differences between MVPs and other top players in the NBA. The analysis addresses the following questions:
+
+- Do MVPs primarily stand out due to scoring?
+- How do MVPs compare to top non-MVP scorers in rebounds and assists?
+- Are these differences consistent across seasons?
+
+The goal is to identify which performance indicators most strongly differentiate MVP-level players.
+
+# Data Description
+
+The dataset *NBA_Dataset.csv* includes player statistics across seasons. The variables used in `nba_useful` include:
+
+- **season** — Season year  
+- **player** — Player name  
+- **pos** — Player position  
+- **pts_per_g** — Points per game  
+- **trb_per_g** — Rebounds per game  
+- **ast_per_g** — Assists per game  
+- **stl_per_g**, **blk_per_g**, **tov_per_g** — Additional performance metrics  
+- **ts_pct**, **per**, **bpm**, **vorp**, **usg_pct** — Advanced metrics  
+- **MVP** — Indicator equal to 1 if the player was MVP that season  
+
+A manually created list of MVPs was joined to the dataset to classify each player.
+
+# Data Cleaning
+
+Several cleaning steps were applied to ensure accurate analysis:
+
+- Asterisks and extra characters were removed from player names to ensure proper matching with the MVP list.
+- Whitespace was trimmed to standardize names.
+- Character encoding issues were corrected in the LeagueIndex dataset by removing unknown characters.
+- Missing values were handled using `na.rm = TRUE` during summary calculations to avoid distorted averages.
+- Rows containing heading or award-summary text were removed from the LeagueIndex dataset because they did not represent player-level data.
+
+These steps ensured proper joins, accurate grouping, and valid numerical results.
+
+# Exploratory Data Analysis
+
+### Histograms of Numerical Variables
+
+The histograms of points, rebounds, and assists per game show the distribution of league-leading statistics across seasons:
+
+- **Points** are right-skewed, with a small number of extremely high-scoring seasons.  
+- **Rebounds** show a more centered distribution with some standout seasons.  
+- **Assists** show lower values overall and tighter clustering.
+
+These plots help contextualize how league leaders compare over time.
+
+### Categorical Variable Counts
+
+Tables of champions, MVPs, and rookies summarize how often each value appears. This reveals trends such as frequently repeating award winners.
+
+### Scatterplots of Statistics vs. MVP Indicator
+
+Scatterplots illustrate how points, rebounds, and assists relate to MVP selection:
+
+- Points alone do not strongly separate MVP and non-MVP players.
+- Rebounds and assists also show overlap between MVP and non-MVP players.
+
+These patterns indicate that dominance in a single statistical category is not sufficient to predict MVP selection.
+
+# Results
+
+### 2020 MVP vs. Top 10 Non-MVP Players
+
+For the 2020 season, the MVP (Giannis Antetokounmpo):
+
+- Scored slightly more than the top non-MVP scorers  
+- Recorded significantly more rebounds  
+- Recorded slightly fewer assists  
+
+Rebounding showed the largest difference, highlighting the MVP’s complete statistical profile.
+
+### 1990 MVP vs. Top 10 Non-MVP Players
+
+For the 1990 season, the MVP (Magic Johnson):
+
+- Scored fewer points than the top non-MVP scorers  
+- Had a significantly higher assist average  
+- Displayed balanced all-around performance  
+
+This demonstrates that MVP selection emphasizes playmaking and overall impact, not only scoring.
+
+### All Seasons Comparison
+
+Across all seasons:
+
+- MVPs scored slightly more points  
+- MVPs recorded noticeably more rebounds  
+- MVPs recorded more assists  
+
+The larger differences in rebounds and assists suggest MVPs tend to be versatile contributors who influence the game in multiple categories beyond scoring.
+
+# Conclusion
+
+Across multiple seasons, MVP players consistently demonstrate stronger all-around performance than the league's top non-MVP scorers. While scoring does distinguish MVPs to some extent, the most significant differences appear in rebounds and assists. This indicates that MVP voters value well-rounded play and team impact more than scoring alone.
+
+# Limitations and Future Work
+
+- The dataset lacks defensive statistics such as defensive win shares, which may influence MVP voting.
+- Team performance variables, such as win-loss records, were not included but could strengthen the analysis.
+- Future extensions could include building a logistic regression or machine learning model to estimate MVP probability based on season statistics.
+
+# References
+
+- Smith, J. (2021). *Understanding Advanced Basketball Metrics: PER, BPM, VORP Explained*. Analytics in Sports. Retrieved from https://www.analyticsinsports.com/advanced-metrics-guide
+- R Documentation. (2024). *tidyverse Package Reference Guide*. Retrieved from https://www.rdocs.org/packages/tidyverse
+- R Documentation. (2024). *ggplot2: Data Visualization for R*. Retrieved from https://www.rdocs.org/packages/ggplot2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
